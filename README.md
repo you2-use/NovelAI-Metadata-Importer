@@ -2,11 +2,11 @@
 
 NovelAI로 만든 이미지에 남아 있는 생성 설정을 **Marinara Engine의 NovelAI 연결 설정으로 가져오는 확장**입니다. 이미지를 선택하면 현재 설정과 가져올 설정을 비교하고, 필요한 항목만 골라 적용할 수 있습니다.
 
-- **확장 버전:** v2.0.0
-- **대상 프로그램:** Marinara Engine v2.5.2 (v2.5.0 하위 호환 포함)
+- **확장 버전:** v2.1.0
+- **대상 프로그램:** Marinara Engine v2.5.3 (v2.5.0–v2.5.2 하위 호환 포함)
 - **설치 방식:** GitHub 확장 관리자 또는 ZIP 직접 설치
 
-[v2.0.0 ZIP 다운로드](https://github.com/you2-use/NovelAI-Metadata-Importer/releases/download/v2.0.0/NovelAI-Metadata-Importer-v2.0.0.personal-extension.zip) · [릴리스 안내](https://github.com/you2-use/NovelAI-Metadata-Importer/releases/tag/v2.0.0)
+[v2.1.0 ZIP 다운로드](https://github.com/you2-use/NovelAI-Metadata-Importer/releases/download/v2.1.0/NovelAI-Metadata-Importer-v2.1.0.personal-extension.zip) · [릴리스 안내](https://github.com/you2-use/NovelAI-Metadata-Importer/releases/tag/v2.1.0)
 
 ## 어떤 기능인가요?
 
@@ -36,7 +36,7 @@ GitHub 확장 관리자가 설치되어 있고 켜져 있는 경우 사용할 �
    ```
 
 3. 설치할 패키지에서 **manifest.json**을 선택하고 **내용 확인**을 누릅니다.
-4. 확장 이름이 **NovelAI Metadata Importer**, 버전이 **v2.0.0**인지 확인합니다. 코드를 확인한 뒤 **설치**를 누릅니다.
+4. 확장 이름이 **NovelAI Metadata Importer**, 버전이 **v2.1.0**인지 확인합니다. 코드를 확인한 뒤 **설치**를 누릅니다.
 5. **검토 후 켜기**를 누르고, Marinara의 확인창에서 코드와 **전체 페이지 접근** 권한을 검토한 뒤 실행을 승인합니다.
 
 공개 저장소이므로 설치하는 사람은 GitHub에 로그인하거나 토큰을 입력할 필요가 없습니다. 이후 업데이트도 이 저장소 연결로 확인할 수 있습니다.
@@ -45,10 +45,10 @@ GitHub 확장 관리자가 설치되어 있고 켜져 있는 경우 사용할 �
 
 GitHub 확장 관리자 없이 Marinara의 기본 가져오기 기능으로 설치할 수 있습니다.
 
-1. [v2.0.0 ZIP 다운로드](https://github.com/you2-use/NovelAI-Metadata-Importer/releases/download/v2.0.0/NovelAI-Metadata-Importer-v2.0.0.personal-extension.zip)를 눌러 파일을 받습니다. 이 ZIP에는 설치에 필요한 `manifest.json`, `extension.js`, `extension.css`가 들어 있습니다. **ZIP을 미리 풀 필요는 없습니다.**
+1. [v2.1.0 ZIP 다운로드](https://github.com/you2-use/NovelAI-Metadata-Importer/releases/download/v2.1.0/NovelAI-Metadata-Importer-v2.1.0.personal-extension.zip)를 눌러 파일을 받습니다. 이 ZIP에는 설치에 필요한 `manifest.json`, `extension.js`, `extension.css`가 들어 있습니다. **ZIP을 미리 풀 필요는 없습니다.**
 2. Marinara에서 **설정 → 애드온 → 외부 확장 → 확장 파일 가져오기**를 엽니다. 영어 화면에서는 **Import Extension File**입니다.
 3. 다운로드한 `.zip` 파일을 선택합니다.
-4. 가져오기 화면에서 **NovelAI Metadata Importer** 항목과 버전 **2.0.0**을 확인하고 가져오기를 완료합니다.
+4. 가져오기 화면에서 **NovelAI Metadata Importer** 항목과 버전 **2.1.0**을 확인하고 가져오기를 완료합니다.
 5. 추가된 확장의 **검토 및 실행 / Review and run**을 열어 코드와 **전체 페이지 접근** 권한을 확인한 뒤 실행을 승인합니다.
 
 GitHub 확장 관리자가 기본 가져오기 버튼을 숨긴 경우에는 관리자의 **확장 추가 → 파일에서**로 같은 ZIP을 선택할 수 있습니다. ZIP으로 설치한 확장은 GitHub 업데이트 확인을 이용하려면 관리자에서 저장소를 별도로 연결해야 합니다.

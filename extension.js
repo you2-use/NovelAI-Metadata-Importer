@@ -559,7 +559,7 @@ const naiMetadata = (() => {
 })();
 
 
-/* Marinara Engine 2.5.2 full-page extension. All DOM changes are scoped and cleaned up. */
+/* Marinara Engine 2.5.3 full-page extension. All DOM changes are scoped and cleaned up. */
 (() => {
   const messages = {
     ko: {
@@ -627,7 +627,7 @@ const naiMetadata = (() => {
       changed:
         "연결 또는 설정 화면이 변경되었습니다. 현재 연결에서 가져오기를 다시 열어주세요.",
       incompatible:
-        "설정 입력 칸을 정확히 찾지 못했습니다. Marinara v2.5.2의 NovelAI 연결인지 확인하세요.",
+        "설정 입력 칸을 정확히 찾지 못했습니다. Marinara v2.5.3의 NovelAI 연결인지 확인하세요.",
       applyFailed:
         "설정 반영에 실패했습니다. 변경된 값이 있는지 확인한 뒤 다시 시도하세요.",
       rolledBack: "설정 반영에 실패해 이전 값으로 되돌렸습니다.",
@@ -698,7 +698,7 @@ const naiMetadata = (() => {
       changed:
         "The connection or editor changed. Open Import again in the current connection.",
       incompatible:
-        "Could not uniquely identify the fields. Check that this is a Marinara v2.5.2 NovelAI connection.",
+        "Could not uniquely identify the fields. Check that this is a Marinara v2.5.3 NovelAI connection.",
       applyFailed:
         "Could not apply all settings. Check the connection values before trying again.",
       rolledBack:
@@ -708,6 +708,7 @@ const naiMetadata = (() => {
   let stopped = false,
     scanning = false,
     dialog = null,
+    dialogKeyGuard = null,
     revision = 0,
     busy = false;
   const hosts = new Map();
@@ -726,21 +727,40 @@ const naiMetadata = (() => {
   }
   let selectedConnectionId = storedConnectionId();
   const editedNames = new WeakMap();
+  function findNameInput(editor) {
+    if (!editor) return null;
+    const legacy = editor.querySelector(".mari-editor-title-input");
+    if (legacy instanceof HTMLInputElement) return legacy;
+    const scopes = Array.from(
+      editor.querySelectorAll(".mari-connection-scope"),
+    ).filter((scope) =>
+      scope.querySelector("[data-connection-model-picker], input"),
+    );
+    if (scopes.length !== 1) return null;
+    const candidates = Array.from(
+      scopes[0].querySelectorAll(":scope > div > input"),
+    ).filter(
+      (el) =>
+        el instanceof HTMLInputElement &&
+        el.type === "text" &&
+        !el.hasAttribute("data-own-address") &&
+        !el.classList.contains("font-mono") &&
+        !!el.parentElement?.querySelector(":scope > div > h3"),
+    );
+    return candidates.length === 1 ? candidates[0] : null;
+  }
   function rememberNameEdit(event) {
     const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    const editor = target.closest(".mari-editor-shell");
+    if (!editor) return;
+    const title = findNameInput(editor);
+    if (!title) return;
     if (
-      !(target instanceof HTMLInputElement) ||
-      !target.matches(
-        ".mari-editor-title-input, .mari-editor-content-inner > :first-child > input",
-      )
+      target === title ||
+      target.matches(".mari-editor-content-inner > :first-child > input")
     )
-      return;
-    const title = target.matches(".mari-editor-title-input")
-      ? target
-      : target
-          .closest(".mari-editor-shell")
-          ?.querySelector(".mari-editor-title-input");
-    if (title) editedNames.set(title, target.value);
+      editedNames.set(title, target.value);
   }
   function rememberConnection(event) {
     const target = event.target;
@@ -1037,11 +1057,19 @@ const naiMetadata = (() => {
   }
   function identify(header) {
     const editor = header.closest(".mari-editor-shell");
-    const title = editor?.querySelector(".mari-editor-title-input");
+    const title = findNameInput(editor);
     const model = modelControl(header);
     const modelName = model.value;
     if (!editor || !title || modelName === null)
       throw new Error("incompatible");
+    if (!title.matches(".mari-editor-title-input")) {
+      const heading = editor.querySelector("h2");
+      if (
+        !heading ||
+        heading.textContent.trim() !== (title.value || modelName).trim()
+      )
+        throw new Error("incompatible");
+    }
     return {
       header,
       editor,
@@ -1174,9 +1202,15 @@ const naiMetadata = (() => {
       throw new Error("applyFailed");
     if (key === "model") identity.modelName = String(value);
   }
+  function clearDialogKeyGuard() {
+    if (!dialogKeyGuard) return;
+    document.removeEventListener("keydown", dialogKeyGuard, true);
+    dialogKeyGuard = null;
+  }
   function dismiss() {
     revision++;
     for (const controller of requests) controller.abort();
+    clearDialogKeyGuard();
     if (dialog) {
       dialog.close();
       dialog.remove();
@@ -1210,6 +1244,7 @@ const naiMetadata = (() => {
       return;
     }
     const win = node("dialog", "nai-mi-dialog");
+    win.setAttribute("aria-modal", "true");
     dialog = win;
     const heading = node("h2", "", t("title"));
     heading.id = "nai-mi-heading";
@@ -1271,13 +1306,24 @@ const naiMetadata = (() => {
     const close = () => {
       release();
       dismiss();
-      state.button.focus({ preventScroll: true });
+      if (state.button.isConnected)
+        state.button.focus({ preventScroll: true });
     };
+    dialogKeyGuard = (event) => {
+      if (dialog !== win || !win.open) return;
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229)
+        return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      close();
+    };
+    document.addEventListener("keydown", dialogKeyGuard, true);
     cancel.addEventListener("click", close);
     win.addEventListener("cancel", (event) => {
       event.preventDefault();
       close();
     });
+    win.addEventListener("close", clearDialogKeyGuard, { once: true });
     win.addEventListener("close", release, { once: true });
     win.addEventListener("click", (event) => event.stopPropagation());
     win.addEventListener("keydown", (event) => event.stopPropagation());
@@ -1376,7 +1422,15 @@ const naiMetadata = (() => {
           heading.scope = "row";
           checkCell.append(check);
           row.append(checkCell, heading);
-          for (const item of [controls[key].value, String(value)]) {
+          const currentControl = controls[key];
+          const currentValue =
+            currentControl instanceof HTMLInputElement &&
+            currentControl.type === "number" &&
+            !currentControl.value &&
+            currentControl.placeholder
+              ? currentControl.placeholder
+              : currentControl.value;
+          for (const item of [currentValue, String(value)]) {
             const cell = node("td", "");
             cell.dataset.label =
               row.children.length === 2 ? t("current") : t("incoming");
