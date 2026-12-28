@@ -2,11 +2,11 @@
 
 NovelAI로 만든 이미지에 남아 있는 생성 설정을 **Marinara Engine의 NovelAI 연결 설정으로 가져오는 확장**입니다. 이미지를 선택하면 현재 설정과 가져올 설정을 비교하고, 필요한 항목만 골라 적용할 수 있습니다.
 
-- **확장 버전:** v2.1.0
-- **대상 프로그램:** Marinara Engine v2.5.3 (v2.5.0–v2.5.2 하위 호환 포함)
+- **확장 버전:** v2.1.3
+- **대상 프로그램:** Marinara Engine v2.5.4 (v2.5.0–v2.5.3 하위 호환 포함)
 - **설치 방식:** GitHub 확장 관리자 또는 ZIP 직접 설치
 
-[v2.1.0 ZIP 다운로드](https://github.com/you2-use/NovelAI-Metadata-Importer/releases/download/v2.1.0/NovelAI-Metadata-Importer-v2.1.0.personal-extension.zip) · [릴리스 안내](https://github.com/you2-use/NovelAI-Metadata-Importer/releases/tag/v2.1.0)
+[v2.1.3 ZIP 다운로드](https://github.com/you2-use/NovelAI-Metadata-Importer/releases/download/v2.1.3/NovelAI-Metadata-Importer-v2.1.3.personal-extension.zip) · [릴리스 안내](https://github.com/you2-use/NovelAI-Metadata-Importer/releases/tag/v2.1.3)
 
 ## 어떤 기능인가요?
 
@@ -36,7 +36,7 @@ GitHub 확장 관리자가 설치되어 있고 켜져 있는 경우 사용할 �
    ```
 
 3. 설치할 패키지에서 **manifest.json**을 선택하고 **내용 확인**을 누릅니다.
-4. 확장 이름이 **NovelAI Metadata Importer**, 버전이 **v2.1.0**인지 확인합니다. 코드를 확인한 뒤 **설치**를 누릅니다.
+4. 확장 이름이 **NovelAI Metadata Importer**, 버전이 **v2.1.3**인지 확인합니다. 코드를 확인한 뒤 **설치**를 누릅니다.
 5. **검토 후 켜기**를 누르고, Marinara의 확인창에서 코드와 **전체 페이지 접근** 권한을 검토한 뒤 실행을 승인합니다.
 
 공개 저장소이므로 설치하는 사람은 GitHub에 로그인하거나 토큰을 입력할 필요가 없습니다. 이후 업데이트도 이 저장소 연결로 확인할 수 있습니다.
@@ -45,10 +45,10 @@ GitHub 확장 관리자가 설치되어 있고 켜져 있는 경우 사용할 �
 
 GitHub 확장 관리자 없이 Marinara의 기본 가져오기 기능으로 설치할 수 있습니다.
 
-1. [v2.1.0 ZIP 다운로드](https://github.com/you2-use/NovelAI-Metadata-Importer/releases/download/v2.1.0/NovelAI-Metadata-Importer-v2.1.0.personal-extension.zip)를 눌러 파일을 받습니다. 이 ZIP에는 설치에 필요한 `manifest.json`, `extension.js`, `extension.css`가 들어 있습니다. **ZIP을 미리 풀 필요는 없습니다.**
+1. [v2.1.3 ZIP 다운로드](https://github.com/you2-use/NovelAI-Metadata-Importer/releases/download/v2.1.3/NovelAI-Metadata-Importer-v2.1.3.personal-extension.zip)를 눌러 파일을 받습니다. 이 ZIP에는 설치에 필요한 `manifest.json`, `extension.js`, `extension.css`가 들어 있습니다. **ZIP을 미리 풀 필요는 없습니다.**
 2. Marinara에서 **설정 → 애드온 → 외부 확장 → 확장 파일 가져오기**를 엽니다. 영어 화면에서는 **Import Extension File**입니다.
 3. 다운로드한 `.zip` 파일을 선택합니다.
-4. 가져오기 화면에서 **NovelAI Metadata Importer** 항목과 버전 **2.1.0**을 확인하고 가져오기를 완료합니다.
+4. 가져오기 화면에서 **NovelAI Metadata Importer** 항목과 버전 **2.1.3**을 확인하고 가져오기를 완료합니다.
 5. 추가된 확장의 **검토 및 실행 / Review and run**을 열어 코드와 **전체 페이지 접근** 권한을 확인한 뒤 실행을 승인합니다.
 
 GitHub 확장 관리자가 기본 가져오기 버튼을 숨긴 경우에는 관리자의 **확장 추가 → 파일에서**로 같은 ZIP을 선택할 수 있습니다. ZIP으로 설치한 확장은 GitHub 업데이트 확인을 이용하려면 관리자에서 저장소를 별도로 연결해야 합니다.
@@ -94,11 +94,11 @@ GitHub 확장 관리자가 기본 가져오기 버튼을 숨긴 경우에는 관
 ## 지원 이미지와 제한
 
 - **PNG:** 일반 텍스트 메타데이터와 NovelAI의 숨겨진 알파 채널 메타데이터를 지원합니다. 숨겨진 정보는 8비트 RGBA·비인터레이스 PNG를 지원합니다.
-- **WebP:** EXIF UserComment에 생성 정보가 보존된 정지 이미지를 지원합니다. PNG로 변환할 필요가 없습니다.
+- **WebP:** EXIF UserComment 또는 알파 채널에 생성 정보가 보존된 정지 이미지를 지원합니다. PNG로 변환할 필요가 없습니다.
 - **크기 제한:** 파일 최대 32 MiB, 이미지 최대 16,777,216픽셀, 압축 해제된 메타데이터 최대 1 MiB입니다.
 - 브라우저의 기본 압축 해제 기능을 사용하므로 이를 지원하는 Safari·Chrome 계열 브라우저가 필요합니다.
 
-JPEG, 움직이는 WebP, 메타데이터가 제거된 이미지, 스크린샷에서는 원래 생성 설정을 복구할 수 없습니다. 메신저나 이미지 편집 프로그램을 거치면 메타데이터가 사라질 수 있으므로 NovelAI에서 받은 원본 파일을 사용하는 것이 좋습니다. XMP에만 정보가 있는 WebP와 WebP 알파 채널에만 숨겨진 정보는 지원하지 않습니다.
+JPEG, 움직이는 WebP, 메타데이터가 제거된 이미지, 스크린샷에서는 원래 생성 설정을 복구할 수 없습니다. 메신저나 이미지 편집 프로그램을 거치면 메타데이터가 사라질 수 있으므로 NovelAI에서 받은 원본 파일을 사용하는 것이 좋습니다. XMP에만 정보가 있는 WebP는 지원하지 않습니다.
 
 ## 권한과 데이터 처리
 
@@ -110,6 +110,10 @@ JPEG, 움직이는 WebP, 메타데이터가 제거된 이미지, 스크린샷에
 
 ## 업데이트와 수정 기록
 
+- **v2.1.3** — Marinara Engine v2.5.4에서 모델 목록이 바뀔 때 불필요한 화면 검색을 줄이고, 썸네일 갱신을 기다리는 연결만 감시하도록 개선했습니다. PNG 분석 시 메모리 사용량과 설치 ZIP 용량도 줄였습니다.
+- **v2.1.2** — EXIF에 생성 정보가 없어도 WebP 알파 채널에 남아 있는 NovelAI 메타데이터를 읽을 수 있도록 수정했습니다.
+- **v2.1.1** — NovelAI Diffusion V5의 Curated·Full·Full Medium과 Furry V3 모델 인식을 추가했습니다.
+
 GitHub 확장 관리자로 설치했다면 해당 확장의 **업데이트 확인**에서 새 코드를 확인하고 **업데이트 설치**로 갱신할 수 있습니다. ZIP 직접 설치는 새 버전 ZIP을 받아 같은 가져오기 화면에서 기존 확장을 업데이트하세요. **Save Disabled Update**가 표시되면 비활성 상태로 업데이트를 저장하는 버튼입니다.
 
 업데이트 후에는 확장이 꺼진 상태로 저장됩니다. 새 코드를 검토하고 다시 실행을 승인하세요. 전체 페이지 확장을 갱신한 뒤 화면 상태가 남아 있으면 새로고침하세요.
@@ -120,7 +124,7 @@ GitHub 확장 관리자로 설치했다면 해당 확장의 **업데이트 확�
 | --- | --- |
 | 외부 확장 메뉴가 없거나 가져오기가 잠겨 있어요. | 서버의 `ENABLE_EXTERNAL_EXTENSIONS=true` 설정과 위험 구역의 타사 확장 허용을 확인하세요. |
 | 가져오기 아이콘이 보이지 않아요. | 확장이 승인·활성화되어 있는지, 연결 서비스가 NovelAI인지 확인하고 페이지를 새로고침하세요. |
-| 메타데이터를 찾지 못해요. | NovelAI 원본 PNG 또는 EXIF 정보가 보존된 WebP를 선택하세요. |
+| 메타데이터를 찾지 못해요. | NovelAI 원본 PNG 또는 EXIF 또는 알파 채널에 생성 정보가 보존된 WebP를 선택하세요. |
 | 모델이 자동으로 바뀌지 않아요. | 모델 항목을 선택했는지 확인하세요. Full·Curated 구분이 없으면 직접 선택해야 하며, 정보가 충돌하거나 지원되지 않으면 현재 모델을 유지합니다. |
 | 썸네일 토글을 켤 수 없어요. | 연결을 고유한 이름으로 저장하고 목록에서 다시 선택하세요. 서버 연결 상태도 확인하세요. |
 | 적용한 설정이 저장되지 않아요. | 가져오기 창의 적용 후 연결 편집기의 저장 버튼도 눌렀는지 확인하세요. |

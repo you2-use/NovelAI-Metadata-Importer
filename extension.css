@@ -40,8 +40,6 @@
   outline-offset: 2px;
 }
 .nai-mi-host-status {
-  color: var(--muted-foreground);
-  font-size: 0.8125rem;
   padding: 0 12px 10px;
 }
 .nai-mi-host-status:empty {
@@ -84,19 +82,23 @@
   margin: 6px 0;
   overflow-wrap: anywhere;
 }
+.nai-mi-host-status,
 .nai-mi-muted {
   color: var(--muted-foreground);
   font-size: 0.8125rem;
 }
-.nai-mi-model-select {
+.nai-mi-model-select,
+.nai-mi-table textarea {
   width: 100%;
-  min-width: 0;
   padding: 8px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--background);
   color: var(--foreground);
   font: inherit;
+}
+.nai-mi-model-select {
+  min-width: 0;
 }
 .nai-mi-drop {
   display: grid;
@@ -192,15 +194,8 @@
   cursor: pointer;
 }
 .nai-mi-table textarea {
-  width: 100%;
   resize: vertical;
   min-height: 100px;
-  padding: 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--background);
-  color: var(--foreground);
-  font: inherit;
   line-height: 1.5;
 }
 .nai-mi-footer {

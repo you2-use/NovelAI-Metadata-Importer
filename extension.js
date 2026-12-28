@@ -8,9 +8,10 @@ const naiMetadata = (() => {
   };
   const record = (x) =>
     x !== null && typeof x === "object" && !Array.isArray(x);
-  const ascii = (bytes) => new TextDecoder("latin1").decode(bytes);
-  const utf8 = (bytes) =>
-    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  const latinDecoder = new TextDecoder("latin1");
+  const utfDecoder = new TextDecoder("utf-8", { fatal: true });
+  const ascii = (bytes) => latinDecoder.decode(bytes);
+  const utf8 = (bytes) => utfDecoder.decode(bytes);
   const text = (bytes) => {
     try {
       return utf8(bytes);
@@ -99,9 +100,14 @@ const naiMetadata = (() => {
   }
   const modelFamilies = Object.freeze({
     3: ["nai-diffusion-3"],
+    "furry-3": ["nai-diffusion-furry-3"],
     4: ["nai-diffusion-4-curated-preview", "nai-diffusion-4-full"],
     4.5: ["nai-diffusion-4-5-curated", "nai-diffusion-4-5-full"],
-    5: ["nai-diffusion-5-curated", "nai-diffusion-5-full"],
+    5: [
+      "nai-diffusion-5-curated",
+      "nai-diffusion-5-full",
+      "nai-diffusion-5-full-medium",
+    ],
   });
   const supportedModels = new Set(Object.values(modelFamilies).flat());
   function readModel(metadata, comment) {
@@ -120,9 +126,13 @@ const naiMetadata = (() => {
         matches.push([value]);
         continue;
       }
-      const apiFamily = value.match(/^nai-diffusion-(4-5|3|4|5)$/);
+      const apiFamily = value.match(/^nai-diffusion-(4-5|furry-3|3|4|5)$/);
       if (apiFamily) {
-        matches.push(modelFamilies[apiFamily[1].replace("-", ".")]);
+        const familyKey =
+          apiFamily[1] === "furry-3"
+            ? "furry-3"
+            : apiFamily[1].replace("-", ".");
+        matches.push(modelFamilies[familyKey]);
         continue;
       }
       if (value.startsWith("nai-diffusion-")) {
@@ -131,12 +141,18 @@ const naiMetadata = (() => {
       }
       // Source hashes do not provide a verified Full/Curated mapping. Never guess
       // a variant from a hash, prompt, sampler, seed, or UC preset.
+      if (/^(?:novelai|nai)\s+diffusion\s+furry\s+v?3(?=\s|$)/.test(value)) {
+        matches.push(modelFamilies["furry-3"]);
+        continue;
+      }
       const match = value.match(
         /^(?:novelai|nai)\s+diffusion\s+(?:anime\s+)?v?(3|4\.5|4|5)(?=\s|$)(.*)$/,
       );
       if (!match) continue;
       let options = modelFamilies[match[1]];
-      if (/\bfull\b/.test(match[2]))
+      if (/\bmedium\b/.test(match[2]))
+        options = options.filter((id) => id.endsWith("-medium"));
+      else if (/\bfull\b/.test(match[2]))
         options = options.filter((id) => id.endsWith("-full"));
       if (/\bcurated\b/.test(match[2]))
         options = options.filter((id) => id.includes("-curated"));
@@ -248,7 +264,7 @@ const naiMetadata = (() => {
       dc = Math.abs(p - c);
     return da <= db && da <= dc ? a : db <= dc ? b : c;
   }
-  async function readAlpha(header, idats) {
+  async function readPngAlpha(header, idats) {
     const { width, height, depth, color, interlace } = header;
     if (color !== 6) fail("notFound");
     if (depth !== 8 || interlace !== 0) fail("alphaUnsupported");
@@ -263,12 +279,11 @@ const naiMetadata = (() => {
     const stride = width * 4;
     const raw = await inflate(compressed, "deflate", (stride + 1) * height);
     if (raw.length !== (stride + 1) * height) fail("damaged");
-    const alpha = new Uint8Array(width * height);
     let previous = new Uint8Array(stride);
     for (let y = 0; y < height; y++) {
       const filter = raw[y * (stride + 1)];
       if (filter > 4) fail("damaged");
-      const row = raw.slice(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+      const row = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
       for (let x = 0; x < stride; x++) {
         const a = x >= 4 ? row[x - 4] : 0,
           b = previous[x],
@@ -285,21 +300,30 @@ const naiMetadata = (() => {
                   : paeth(a, b, c);
         row[x] = (row[x] + predictor) & 255;
       }
-      for (let x = 0; x < width; x++) alpha[y * width + x] = row[x * 4 + 3];
       previous = row;
     }
+    // Each reconstructed row still starts with its filter byte.
+    return readStealth(
+      width,
+      height,
+      (x, y) => raw[y * (stride + 1) + 4 * x + 4],
+    );
+  }
+  // NovelAI writes one bit per pixel down each column, most significant bit first.
+  async function readStealth(width, height, alphaAt) {
+    const capacity = width * height;
     let bit = 0;
     const take = (count) => {
-      if (bit + count * 8 > alpha.length) fail("damaged");
+      if (bit + count * 8 > capacity) fail("damaged");
       const out = new Uint8Array(count);
       for (let n = 0; n < count; n++)
         for (let k = 0; k < 8; k++, bit++)
           out[n] =
             (out[n] << 1) |
-            (alpha[(bit % height) * width + Math.floor(bit / height)] & 1);
+            (alphaAt(Math.floor(bit / height), bit % height) & 1);
       return out;
     };
-    if (alpha.length < 152 || ascii(take(15)) !== "stealth_pngcomp")
+    if (capacity < 152 || ascii(take(15)) !== "stealth_pngcomp")
       fail("notFound");
     const lengthBytes = take(4);
     const length = new DataView(lengthBytes.buffer).getUint32(0);
@@ -405,11 +429,42 @@ const naiMetadata = (() => {
     }
     return metadata;
   }
-  function readWebp(bytes) {
+  async function readWebpAlpha(bytes, { width, height }) {
+    if (typeof createImageBitmap !== "function") fail("webpDecodeUnavailable");
+    const bitmap = await createImageBitmap(
+      new Blob([bytes], { type: "image/webp" }),
+    ).catch(() => fail("damaged"));
+    const canvas = document.createElement("canvas");
+    try {
+      if (bitmap.width !== width || bitmap.height !== height) fail("damaged");
+      // Read narrow strips at native resolution, without a second full-size RGBA copy.
+      const strip = Math.min(width, Math.ceil(65536 / height));
+      canvas.width = strip;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) fail("webpDecodeUnavailable");
+      ctx.globalCompositeOperation = "copy";
+      let start = -strip,
+        pixels;
+      return await readStealth(width, height, (x, y) => {
+        if (x >= start + strip) {
+          start = x;
+          ctx.drawImage(bitmap, -start, 0);
+          pixels = ctx.getImageData(0, 0, strip, height).data;
+        }
+        return pixels[4 * (y * strip + x - start) + 3];
+      });
+    } finally {
+      bitmap.close();
+      canvas.width = canvas.height = 0;
+    }
+  }
+  async function readWebp(bytes) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     if (view.getUint32(4, true) + 8 !== bytes.length) fail("damaged");
     let dimensions = null,
       image = false,
+      hasAlpha = false,
       exif = null;
     const size = (width, height) => {
       if (!width || !height) fail("damaged");
@@ -442,6 +497,7 @@ const naiMetadata = (() => {
           if (length < 5 || data[0] !== 0x2f) fail("damaged");
           const bits = view.getUint32(pos + 9, true);
           if (bits >>> 29) fail("damaged");
+          hasAlpha = !!(bits & 0x10000000);
           size(1 + (bits & 0x3fff), 1 + ((bits >>> 14) & 0x3fff));
         } else {
           if (
@@ -457,7 +513,8 @@ const naiMetadata = (() => {
             view.getUint16(pos + 16, true) & 0x3fff,
           );
         }
-      } else if (type === "ANIM" || type === "ANMF")
+      } else if (type === "ALPH") hasAlpha = true;
+      else if (type === "ANIM" || type === "ANMF")
         fail("webpAnimationUnsupported");
       else if (type === "EXIF") {
         if (length > MAX_TEXT) fail("tooLarge");
@@ -471,8 +528,16 @@ const naiMetadata = (() => {
       pos = next;
     }
     if (!image || !dimensions) fail("damaged");
-    if (!exif) fail("notFound");
-    return { ...normalize(readExif(exif)), source: "WebP EXIF" };
+    if (exif) {
+      try {
+        return { ...normalize(readExif(exif)), source: "WebP EXIF" };
+      } catch (error) {
+        if (error.message !== "notFound") throw error;
+      }
+    }
+    if (!hasAlpha) fail("notFound");
+    const metadata = await readWebpAlpha(bytes, dimensions);
+    return { ...normalize(metadata), source: "WebP Alpha" };
   }
   async function readPng(bytes) {
     if (bytes.length < 33) fail("damaged");
@@ -535,7 +600,10 @@ const naiMetadata = (() => {
     if (metadata.Comment !== undefined)
       return { ...normalize(metadata), source: "PNG" };
     try {
-      return { ...normalize(await readAlpha(header, idats)), source: "Alpha" };
+      return {
+        ...normalize(await readPngAlpha(header, idats)),
+        source: "Alpha",
+      };
     } catch (error) {
       if (error.message !== "notFound") throw error;
       return { ...normalize(metadata), source: "PNG" };
@@ -558,8 +626,7 @@ const naiMetadata = (() => {
   return Object.freeze({ read, normalize });
 })();
 
-
-/* Marinara Engine 2.5.3 full-page extension. All DOM changes are scoped and cleaned up. */
+/* Marinara Engine 2.5.4 full-page extension. All DOM changes are scoped and cleaned up. */
 (() => {
   const messages = {
     ko: {
@@ -622,12 +689,14 @@ const naiMetadata = (() => {
         "서로 다른 메타데이터가 중복되어 있습니다. 이 이미지는 자동 적용할 수 없습니다.",
       compressionUnavailable:
         "이 브라우저는 압축 메타데이터 읽기를 지원하지 않습니다. 최신 Safari 또는 Chrome을 사용하세요.",
+      webpDecodeUnavailable:
+        "이 브라우저에서 WebP 투명도 정보를 읽을 수 없습니다. 최신 Safari 또는 Chrome을 사용하세요.",
       alphaUnsupported:
-        "숨겨진 메타데이터는 8비트 RGBA, 비인터레이스 PNG에서 지원합니다.",
+        "PNG의 숨겨진 메타데이터는 8비트 RGBA, 비인터레이스 PNG에서 지원합니다.",
       changed:
         "연결 또는 설정 화면이 변경되었습니다. 현재 연결에서 가져오기를 다시 열어주세요.",
       incompatible:
-        "설정 입력 칸을 정확히 찾지 못했습니다. Marinara v2.5.3의 NovelAI 연결인지 확인하세요.",
+        "설정 입력 칸을 정확히 찾지 못했습니다. Marinara v2.5.4의 NovelAI 연결인지 확인하세요.",
       applyFailed:
         "설정 반영에 실패했습니다. 변경된 값이 있는지 확인한 뒤 다시 시도하세요.",
       rolledBack: "설정 반영에 실패해 이전 값으로 되돌렸습니다.",
@@ -693,12 +762,14 @@ const naiMetadata = (() => {
         "Conflicting duplicate metadata found. This image cannot be applied automatically.",
       compressionUnavailable:
         "This browser cannot read compressed metadata. Use a current Safari or Chrome.",
+      webpDecodeUnavailable:
+        "This browser cannot read the WebP alpha channel. Use a current Safari or Chrome.",
       alphaUnsupported:
-        "Hidden metadata requires an 8-bit RGBA, non-interlaced PNG.",
+        "Hidden PNG metadata requires an 8-bit RGBA, non-interlaced PNG.",
       changed:
         "The connection or editor changed. Open Import again in the current connection.",
       incompatible:
-        "Could not uniquely identify the fields. Check that this is a Marinara v2.5.3 NovelAI connection.",
+        "Could not uniquely identify the fields. Check that this is a Marinara v2.5.4 NovelAI connection.",
       applyFailed:
         "Could not apply all settings. Check the connection values before trying again.",
       rolledBack:
@@ -706,7 +777,6 @@ const naiMetadata = (() => {
     },
   };
   let stopped = false,
-    scanning = false,
     dialog = null,
     dialogKeyGuard = null,
     revision = 0,
@@ -751,7 +821,13 @@ const naiMetadata = (() => {
   }
   function rememberNameEdit(event) {
     const target = event.target;
-    if (!(target instanceof HTMLInputElement)) return;
+    if (
+      !(target instanceof HTMLInputElement) ||
+      !target.matches(
+        ".mari-editor-title-input, .mari-connection-scope > div > input, .mari-editor-content-inner > :first-child > input",
+      )
+    )
+      return;
     const editor = target.closest(".mari-editor-shell");
     if (!editor) return;
     const title = findNameInput(editor);
@@ -774,11 +850,21 @@ const naiMetadata = (() => {
   }
   document.addEventListener("click", rememberConnection, true);
   document.addEventListener("input", rememberNameEdit, true);
-  async function savedConnectionMatches(identity, resolveNewEditor = false) {
-    if (!identity.connectionId && !resolveNewEditor) return false;
+  function beginRequest() {
     const controller = new AbortController();
     requests.add(controller);
     const timeout = marinara.setTimeout(() => controller.abort(), 15000);
+    return {
+      controller,
+      finishRequest() {
+        marinara.clearTimeout(timeout);
+        requests.delete(controller);
+      },
+    };
+  }
+  async function savedConnectionMatches(identity, resolveNewEditor = false) {
+    if (!identity.connectionId && !resolveNewEditor) return false;
+    const { controller, finishRequest } = beginRequest();
     try {
       const response = await marinara.fetch("/api/connections", {
         credentials: "same-origin",
@@ -787,17 +873,16 @@ const naiMetadata = (() => {
       });
       if (!response.ok) return false;
       const connections = await response.json();
-      if (!Array.isArray(connections)) return false;
-      const matches = connections.filter(
-        (entry) => entry?.name === identity.name,
-      );
-      if (
-        matches.length !== 1 ||
-        typeof matches[0].id !== "string" ||
-        !matches[0].id
-      )
+      if (stopped || controller.signal.aborted || !Array.isArray(connections))
         return false;
-      if (matches[0].id !== identity.connectionId) {
+      let match;
+      for (const entry of connections) {
+        if (entry?.name !== identity.name) continue;
+        if (match) return false;
+        match = entry;
+      }
+      if (typeof match?.id !== "string" || !match.id) return false;
+      if (match.id !== identity.connectionId) {
         // Creation/duplication opens an editor without selecting a list row.
         // A typed name must never redirect an existing editor to another ID.
         if (
@@ -805,68 +890,88 @@ const naiMetadata = (() => {
           editedNames.get(identity.title) === identity.name
         )
           return false;
-        if (storedConnectionId() !== matches[0].id) {
-          // ponytail: v2.5.0 debounces UI storage for 1s. Retry one read, then fail closed;
-          // replace this bounded fallback with a public current-editor ID API when available.
+        if (storedConnectionId() !== match.id) {
+          // Older editors debounce UI storage. Retry once before declining the upload.
           await new Promise((resolve) => {
-            const finish = () => {
-              marinara.clearTimeout(timer);
+            const retryTimer = marinara.setTimeout(finish, 1100);
+            function finish() {
+              marinara.clearTimeout(retryTimer);
               controller.signal.removeEventListener("abort", finish);
               resolve();
-            };
-            const timer = marinara.setTimeout(finish, 1100);
+            }
             controller.signal.addEventListener("abort", finish, { once: true });
             if (controller.signal.aborted) finish();
           });
         }
-        if (controller.signal.aborted || storedConnectionId() !== matches[0].id)
+        if (controller.signal.aborted || storedConnectionId() !== match.id)
           return false;
         unchanged(identity.header, identity);
-        selectedConnectionId = identity.connectionId = matches[0].id;
+        selectedConnectionId = identity.connectionId = match.id;
       }
       identity.previousImagePath =
-        typeof matches[0].imagePath === "string" ? matches[0].imagePath : null;
+        typeof match.imagePath === "string" ? match.imagePath : null;
       return true;
     } catch {
       return false;
     } finally {
-      marinara.clearTimeout(timeout);
-      requests.delete(controller);
+      finishRequest();
     }
   }
+  const rowSelector = "[data-connection-id]";
+  const tileSelector = ":scope > button > span.mari-provider-icon";
+  const nativeImage = "img:not(.nai-mi-connection-image)";
+  function connectionRows(id) {
+    return document.querySelectorAll(
+      `[data-connection-id="${CSS.escape(id)}"]`,
+    );
+  }
+  // Observe src only on rows still waiting for Marinara to display the saved image.
+  const rowObserver = new MutationObserver(queueRows);
+  const watchedRows = new Set();
+  function watchRow(row) {
+    watchedRows.add(row);
+    rowObserver.observe(row, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ["src"],
+    });
+  }
   function showThumbnails() {
-    if (!thumbnails.size) return;
-    for (const row of document.querySelectorAll("[data-connection-id]")) {
-      const pending = thumbnails.get(row.dataset.connectionId);
-      if (!pending) continue;
-      const { path, previous } = pending;
-      const modernTile = row.querySelector(
-        ":scope > button > span.mari-provider-icon",
-      );
-      const tile =
-        modernTile || row.querySelector(":scope > button > span.relative");
-      if (!tile) continue;
-      const original = tile.querySelector("img:not(.nai-mi-connection-image)");
-      const overlay = tile.querySelector(".nai-mi-connection-image");
-      const current = original?.getAttribute("src") || null;
-      if (current === path || current !== previous) {
-        overlay?.remove();
-        tile.removeAttribute("data-nai-mi-tile");
-        thumbnails.delete(row.dataset.connectionId);
-      } else if (overlay) {
-        if (modernTile) tile.setAttribute("data-nai-mi-tile", "");
-        if (overlay.getAttribute("src") !== path) overlay.src = path;
-      } else {
-        const image = node("img", "nai-mi-connection-image");
-        image.src = path;
-        image.alt = "";
-        image.draggable = false;
-        if (modernTile) {
-          tile.setAttribute("data-nai-mi-tile", "");
-          tile.append(image);
-        } else {
-          tile.insertBefore(image, tile.lastElementChild);
+    rowObserver.disconnect();
+    watchedRows.clear();
+    for (const [id, { path, previous }] of thumbnails) {
+      for (const row of connectionRows(id)) {
+        const modernTile = row.querySelector(tileSelector);
+        const tile =
+          modernTile || row.querySelector(":scope > button > span.relative");
+        if (!tile) {
+          watchRow(row);
+          continue;
         }
+        const original = tile.querySelector(nativeImage);
+        const overlay = tile.querySelector(".nai-mi-connection-image");
+        const current = original?.getAttribute("src") || null;
+        if (current === path || current !== previous) {
+          overlay?.remove();
+          tile.removeAttribute("data-nai-mi-tile");
+          thumbnails.delete(id);
+          break;
+        } else if (overlay) {
+          if (modernTile) tile.setAttribute("data-nai-mi-tile", "");
+          if (overlay.getAttribute("src") !== path) overlay.src = path;
+        } else {
+          const image = node("img", "nai-mi-connection-image");
+          image.src = path;
+          image.alt = "";
+          image.draggable = false;
+          if (modernTile) {
+            tile.setAttribute("data-nai-mi-tile", "");
+            tile.append(image);
+          } else {
+            tile.insertBefore(image, tile.lastElementChild);
+          }
+        }
+        watchRow(row);
       }
     }
   }
@@ -893,9 +998,7 @@ const naiMetadata = (() => {
     // Re-encoding drops text/EXIF; opaque pixels also drop alpha-channel metadata.
     const image = canvas.toDataURL("image/png");
     unchanged(header, identity);
-    const controller = new AbortController();
-    requests.add(controller);
-    const timeout = marinara.setTimeout(() => controller.abort(), 15000);
+    const { controller, finishRequest } = beginRequest();
     try {
       const response = await marinara.fetch(
         `/api/connections/${encodeURIComponent(identity.connectionId)}/image`,
@@ -922,17 +1025,14 @@ const naiMetadata = (() => {
       )
         throw new Error("applyFailed");
       if (!stopped) {
-        const row = Array.from(
-          document.querySelectorAll("[data-connection-id]"),
-        ).find((row) => row.dataset.connectionId === identity.connectionId);
-        const tile = row?.querySelector(
-          ":scope > button > span.mari-provider-icon, :scope > button > span.relative",
-        );
+        const row = connectionRows(identity.connectionId)[0];
+        const tile =
+          row?.querySelector(tileSelector) ||
+          row?.querySelector(":scope > button > span.relative");
         // A mobile list can return from its five-minute cache after upload.
         const previous = row
-          ? (tile || row)
-              .querySelector("img:not(.nai-mi-connection-image)")
-              ?.getAttribute("src") || null
+          ? (tile || row).querySelector(nativeImage)?.getAttribute("src") ||
+            null
           : thumbnails.has(identity.connectionId)
             ? thumbnails.get(identity.connectionId).previous
             : identity.previousImagePath;
@@ -944,18 +1044,17 @@ const naiMetadata = (() => {
         showThumbnails();
       }
     } finally {
-      marinara.clearTimeout(timeout);
-      requests.delete(controller);
+      finishRequest();
     }
   }
   const language = () =>
     document.documentElement.lang.toLowerCase().startsWith("ko") ? "ko" : "en";
   function t(key, args = {}) {
-    return (
-      messages[language()][key] ||
-      messages.en[key] ||
-      messages[language()].damaged
-    ).replace(/\{(\w+)\}/g, (_, name) => String(args[name] ?? ""));
+    const localized = messages[language()];
+    return (localized[key] || messages.en[key] || localized.damaged).replace(
+      /\{(\w+)\}/g,
+      (_, name) => String(args[name] ?? ""),
+    );
   }
   function node(tag, className, content) {
     const el = document.createElement(tag);
@@ -1006,7 +1105,6 @@ const naiMetadata = (() => {
         kind: "picker",
         picker,
         search,
-        list,
         get value() {
           return readPickerModel(picker, search);
         },
@@ -1031,13 +1129,9 @@ const naiMetadata = (() => {
     };
   }
   function findExactModelOption(picker, modelId) {
-    const matches = Array.from(
-      picker.querySelectorAll("[data-model-row][data-model-id]"),
-    )
-      .filter((row) => row.dataset.modelId === modelId)
-      .map((row) => row.querySelector("button[data-model-option]"))
-      .filter((button) => button instanceof HTMLButtonElement);
-    return matches.length >= 1 ? matches[0] : null;
+    return picker.querySelector(
+      `[data-model-row][data-model-id="${CSS.escape(modelId)}"] button[data-model-option]`,
+    );
   }
   async function clearPickerSearch(control) {
     if (control.kind !== "picker" || !control.search.value) return;
@@ -1091,10 +1185,11 @@ const naiMetadata = (() => {
   }
   function unchanged(header, identity) {
     editorUnchanged(header, identity);
-    if (modelControl(header).value !== identity.modelName)
-      throw new Error("changed");
+    const model = modelControl(header);
+    if (model.value !== identity.modelName) throw new Error("changed");
+    return model;
   }
-  function fields(header) {
+  function fields(header, model = modelControl(header)) {
     const panel = header.parentElement;
     const seeds = panel.querySelectorAll(
       'input[type="number"][min="-1"][max="4294967295"]',
@@ -1108,13 +1203,13 @@ const naiMetadata = (() => {
       if (found.length !== 1) throw new Error("incompatible");
       return found[0];
     };
-    const textareas = Array.from(panel.querySelectorAll("label > textarea"));
-    const choices = Array.from(panel.querySelectorAll("label > input[list]"));
+    const textareas = panel.querySelectorAll("label > textarea");
+    const choices = panel.querySelectorAll("input[list]");
     if (textareas.length !== 2 || choices.length !== 2)
       throw new Error("incompatible");
     return {
-      model: modelControl(header),
-      seed: one('input[type="number"][min="-1"][max="4294967295"]'),
+      model,
+      seed: seeds[0],
       steps: one('input[type="number"][min="1"][max="150"]'),
       promptGuidance: one('input[type="number"][min="0"][max="30"]'),
       promptGuidanceRescale: one('input[type="number"][min="0"][max="1"]'),
@@ -1125,11 +1220,8 @@ const naiMetadata = (() => {
       noiseSchedule: choices[1],
     };
   }
-  async function commitPickerModel(header, identity, value) {
-    unchanged(header, identity);
+  async function commitPickerModel(header, identity, value, control) {
     const target = String(value).trim();
-    let control = modelControl(header);
-    if (control.kind !== "picker") throw new Error("incompatible");
     if (!target) {
       if (control.value === "") return;
       throw new Error("applyFailed");
@@ -1182,10 +1274,10 @@ const naiMetadata = (() => {
     identity.modelName = target;
   }
   async function commit(header, identity, key, value) {
-    unchanged(header, identity);
-    const control = fields(header)[key];
+    const model = unchanged(header, identity);
+    const control = fields(header, model)[key];
     if (key === "model" && control.kind === "picker") {
-      await commitPickerModel(header, identity, value);
+      await commitPickerModel(header, identity, value, control);
       return;
     }
     const el = key === "model" ? control.input : control;
@@ -1197,8 +1289,8 @@ const naiMetadata = (() => {
     unchanged(header, expected);
     el.blur();
     await frame();
-    unchanged(header, expected);
-    if (fields(header)[key].value !== String(value))
+    const current = unchanged(header, expected);
+    if (fields(header, current)[key].value !== String(value))
       throw new Error("applyFailed");
     if (key === "model") identity.modelName = String(value);
   }
@@ -1222,7 +1314,7 @@ const naiMetadata = (() => {
     dismiss();
     const thisRevision = revision;
     state.status.textContent = "";
-    let identity, controls;
+    let identity;
     try {
       const control = modelControl(header);
       if (control.kind === "picker" && control.search.value) {
@@ -1237,8 +1329,7 @@ const naiMetadata = (() => {
         await frame();
       }
       if (stopped || revision !== thisRevision) return;
-      unchanged(header, identity);
-      controls = fields(header);
+      fields(header, unchanged(header, identity));
     } catch (error) {
       state.status.textContent = t(error.message);
       return;
@@ -1306,8 +1397,7 @@ const naiMetadata = (() => {
     const close = () => {
       release();
       dismiss();
-      if (state.button.isConnected)
-        state.button.focus({ preventScroll: true });
+      if (state.button.isConnected) state.button.focus({ preventScroll: true });
     };
     dialogKeyGuard = (event) => {
       if (dialog !== win || !win.open) return;
@@ -1323,7 +1413,13 @@ const naiMetadata = (() => {
       event.preventDefault();
       close();
     });
-    win.addEventListener("close", clearDialogKeyGuard, { once: true });
+    win.addEventListener(
+      "close",
+      () => {
+        if (dialog === win) clearDialogKeyGuard();
+      },
+      { once: true },
+    );
     win.addEventListener("close", release, { once: true });
     win.addEventListener("click", (event) => event.stopPropagation());
     win.addEventListener("keydown", (event) => event.stopPropagation());
@@ -1345,15 +1441,13 @@ const naiMetadata = (() => {
         const result = await naiMetadata.read(image);
         if (stopped || revision !== thisRevision || loadNumber !== currentLoad)
           return;
-        unchanged(header, identity);
-        // Verify in parallel with rendering so metadata-only importing stays local.
+        const controls = fields(header, unchanged(header, identity));
         const thumbnailVerification = savedConnectionMatches(identity, true);
-        controls = fields(header);
         const incoming = { ...result.values };
         if (!incoming.model && result.modelImport.options.length)
           incoming.model = "";
         // The dialog owns this draft so choosing a variant never changes the form.
-        parsed = { ...result, values: incoming };
+        parsed = incoming;
         status.textContent = "";
         delete status.dataset.error;
         const summary = node("div", "nai-mi-summary");
@@ -1432,9 +1526,9 @@ const naiMetadata = (() => {
               : currentControl.value;
           for (const item of [currentValue, String(value)]) {
             const cell = node("td", "");
-            cell.dataset.label =
-              row.children.length === 2 ? t("current") : t("incoming");
-            if (key === "model" && row.children.length === 3) {
+            const current = row.children.length === 2;
+            cell.dataset.label = current ? t("current") : t("incoming");
+            if (key === "model" && !current) {
               const select = node("select", "nai-mi-model-select");
               select.setAttribute("aria-label", t("chooseModel"));
               const placeholder = node("option", "", t("chooseModel"));
@@ -1450,7 +1544,6 @@ const naiMetadata = (() => {
                 incoming.model = select.value;
                 check.disabled = !select.value;
                 check.checked = !!select.value;
-                enable();
               });
               cell.append(select);
             } else if (key.endsWith("Prefix")) {
@@ -1460,7 +1553,7 @@ const naiMetadata = (() => {
               area.rows = 4;
               area.setAttribute(
                 "aria-label",
-                `${t(key)} ${row.children.length === 2 ? t("current") : t("incoming")}`,
+                `${t(key)} ${cell.dataset.label}`,
               );
               cell.append(area);
             } else cell.textContent = item || t("empty");
@@ -1473,9 +1566,7 @@ const naiMetadata = (() => {
         const scroll = node("div", "nai-mi-table-scroll");
         scroll.append(table);
         info.append(scroll);
-        selections.forEach(({ check }) =>
-          check.addEventListener("change", enable),
-        );
+        tbody.addEventListener("change", enable);
         enable();
         const canRegisterThumbnail = await thumbnailVerification;
         if (stopped || revision !== thisRevision || loadNumber !== currentLoad)
@@ -1510,7 +1601,7 @@ const naiMetadata = (() => {
       const patch = Object.fromEntries(
         selections
           .filter(({ check }) => check.checked)
-          .map(({ key }) => [key, parsed.values[key]]),
+          .map(({ key }) => [key, parsed[key]]),
       );
       // Defaults are constants; neither is copied from image metadata.
       if (Object.keys(patch).length) {
@@ -1520,9 +1611,9 @@ const naiMetadata = (() => {
       const registerThumbnail = thumbnail.checked;
       let snapshot = null;
       try {
-        unchanged(header, identity);
+        const model = unchanged(header, identity);
         snapshot = Object.fromEntries(
-          Object.entries(fields(header))
+          Object.entries(fields(header, model))
             .filter(([key]) => key in patch)
             .map(([key, el]) => [key, el.value]),
         );
@@ -1572,33 +1663,39 @@ const naiMetadata = (() => {
       }
     });
   }
-  function scan() {
-    if (stopped) return;
-    showThumbnails();
-    for (const [header, state] of hosts)
-      if (!header.isConnected || !state.button.isConnected) {
-        state.button.remove();
-        state.status.remove();
-        state.parent.removeAttribute("data-nai-import-host");
-        hosts.delete(header);
-      }
-    for (const header of document.querySelectorAll(
-      ".mari-editor-shell button",
-    )) {
+  const editorSelector = ".mari-editor-shell";
+  const dirtyEditors = new Set();
+  let timer = null,
+    rowsDirty = false;
+  function removeHost({ parent, button, status }) {
+    button.remove();
+    status.remove();
+    parent.removeAttribute("data-nai-import-host");
+  }
+  function updateLabels() {
+    const label = t("import");
+    for (const { button } of hosts.values()) {
+      if (button.title !== label) button.title = label;
+      if (button.getAttribute("aria-label") !== label)
+        button.setAttribute("aria-label", label);
+    }
+  }
+  function scanEditor(editor) {
+    if (!editor.isConnected) return;
+    for (const header of editor.querySelectorAll("button:first-child")) {
+      if (hosts.has(header)) continue;
       const title = header.firstElementChild?.firstElementChild;
       if (
         !title ||
-        !/^NovelAI(?:\s|$)/i.test(title.textContent.trim()) ||
+        !/^NovelAI(?:\s|$)|노벨\s*AI/i.test(title.textContent.trim()) ||
         header.nextElementSibling?.matches("[data-nai-import-open]")
       )
         continue;
       if (
         header.closest("[data-connection-model-picker]") ||
-        header.parentElement.firstElementChild !== header ||
         !header.querySelector("svg")
       )
         continue;
-      if (hosts.has(header)) continue;
       const parent = header.parentElement;
       parent.setAttribute("data-nai-import-host", "");
       const button = node("button", "nai-mi-open");
@@ -1640,69 +1737,123 @@ const naiMetadata = (() => {
       header.after(button);
       parent.append(status);
     }
-    const label = t("import");
-    for (const { button } of hosts.values()) {
-      if (button.title !== label) button.title = label;
-      if (button.getAttribute("aria-label") !== label)
-        button.setAttribute("aria-label", label);
+  }
+  function flush() {
+    timer = null;
+    if (stopped) return;
+    if (rowsDirty) {
+      rowsDirty = false;
+      showThumbnails();
+    }
+    for (const [header, state] of hosts) {
+      if (
+        header.isConnected &&
+        state.button.isConnected &&
+        state.status.isConnected
+      )
+        continue;
+      removeHost(state);
+      hosts.delete(header);
+      const editor = header.closest(editorSelector);
+      if (editor?.isConnected) dirtyEditors.add(editor);
+    }
+    if (dirtyEditors.size) {
+      for (const editor of dirtyEditors) scanEditor(editor);
+      dirtyEditors.clear();
+      updateLabels();
     }
   }
-  function relevantMutation(entry) {
-    const target =
-      entry.target.nodeType === Node.ELEMENT_NODE
-        ? entry.target
-        : entry.target.parentElement;
-    if (
-      !target ||
-      target.closest(
-        ".nai-mi-dialog, .nai-mi-host-status, .nai-mi-open, .nai-mi-connection-image",
-      )
-    )
-      return false;
-    if (target === document.documentElement) return true;
-    // Image changes matter only while a saved thumbnail awaits native hydration.
-    if (entry.type === "attributes")
-      return thumbnails.size > 0 && !!target.closest("[data-connection-id]");
-    if (target.closest(".mari-editor-shell")) return true;
-    if (thumbnails.size && target.closest("[data-connection-id]")) return true;
-    if (entry.type !== "childList") return false;
-    // Check changed branches for editor/list replacement, not the whole page.
-    const selector = thumbnails.size
-      ? ".mari-editor-shell, [data-connection-id]"
-      : ".mari-editor-shell";
-    return [...entry.addedNodes, ...entry.removedNodes].some(
-      (node) =>
-        node.nodeType === Node.ELEMENT_NODE &&
-        (node.matches(selector) || node.querySelector(selector)),
-    );
+  function schedule() {
+    if (timer === null && !stopped) timer = marinara.setTimeout(flush, 80);
+  }
+  function queueRows() {
+    rowsDirty = true;
+    schedule();
   }
   const observer = new MutationObserver((entries) => {
-    if (scanning || stopped || !entries.some(relevantMutation)) return;
-    scanning = true;
-    marinara.setTimeout(() => {
-      scanning = false;
-      scan();
-    }, 80);
+    if (stopped) return;
+    let removed = false;
+    for (const { target, type, addedNodes, removedNodes } of entries) {
+      if (type === "attributes") {
+        updateLabels();
+        continue;
+      }
+      if (removedNodes.length) removed = true;
+      if (!addedNodes.length && !target.firstElementChild?.matches("button"))
+        continue;
+      if (!target.isConnected) continue;
+      const editor = target.closest(".mari-editor-shell, .nai-mi-dialog");
+      if (editor?.classList.contains("nai-mi-dialog")) continue;
+      if (editor) {
+        if (
+          dirtyEditors.has(editor) ||
+          target.closest(
+            "[data-connection-model-picker], .nai-mi-host-status, .nai-mi-open",
+          )
+        )
+          continue;
+        // An existing button can acquire its title or icon after mounting.
+        if (
+          (removedNodes.length &&
+            target.firstElementChild?.matches("button")) ||
+          target.closest("button:first-child")
+        ) {
+          dirtyEditors.add(editor);
+          continue;
+        }
+        for (const el of addedNodes) {
+          if (
+            el.nodeType === 1 &&
+            (el.matches("button:first-child") ||
+              (el.childElementCount && el.querySelector("button:first-child")))
+          ) {
+            dirtyEditors.add(editor);
+            break;
+          }
+        }
+        continue;
+      }
+      for (const el of addedNodes) {
+        if (el.nodeType !== 1) continue;
+        if (el.matches(editorSelector)) dirtyEditors.add(el);
+        else if (el.childElementCount)
+          for (const shell of el.querySelectorAll(editorSelector))
+            dirtyEditors.add(shell);
+        if (
+          thumbnails.size &&
+          !rowsDirty &&
+          (el.matches(rowSelector) ||
+            (el.childElementCount && el.querySelector(rowSelector)))
+        )
+          queueRows();
+      }
+    }
+    if (removed) {
+      for (const row of watchedRows) if (!row.isConnected) queueRows();
+      for (const [header, state] of hosts)
+        if (
+          !header.isConnected ||
+          !state.button.isConnected ||
+          !state.status.isConnected
+        )
+          schedule();
+    }
+    if (dirtyEditors.size) schedule();
   });
-  observer.observe(document.body, {
-    childList: true,
-    subtree: true,
-    characterData: true,
-    attributes: true,
-    attributeFilter: ["src"],
-  });
-  observer.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ["lang"],
-  });
-  scan();
+  observer.observe(document.body, { childList: true, subtree: true });
+  observer.observe(document.documentElement, { attributeFilter: ["lang"] });
+  for (const editor of document.querySelectorAll(editorSelector))
+    dirtyEditors.add(editor);
+  flush();
   marinara.onCleanup(() => {
     stopped = true;
     document.removeEventListener("click", rememberConnection, true);
     document.removeEventListener("input", rememberNameEdit, true);
-    selectedConnectionId = null;
-    for (const controller of requests) controller.abort();
-    requests.clear();
+    observer.disconnect();
+    rowObserver.disconnect();
+    if (timer !== null) marinara.clearTimeout(timer);
+    watchedRows.clear();
+    dirtyEditors.clear();
     thumbnails.clear();
     document
       .querySelectorAll(".nai-mi-connection-image")
@@ -1710,13 +1861,9 @@ const naiMetadata = (() => {
     document
       .querySelectorAll("[data-nai-mi-tile]")
       .forEach((tile) => tile.removeAttribute("data-nai-mi-tile"));
-    observer.disconnect();
     dismiss();
-    for (const state of hosts.values()) {
-      state.button.remove();
-      state.status.remove();
-      state.parent.removeAttribute("data-nai-import-host");
-    }
+    requests.clear();
+    for (const state of hosts.values()) removeHost(state);
     hosts.clear();
   });
 })();
